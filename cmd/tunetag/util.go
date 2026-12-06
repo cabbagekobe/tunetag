@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/cabbagekobe/tunetag"
@@ -15,19 +14,6 @@ func detect(path string) (tunetag.Format, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return tunetag.Detect(f)
-}
-
-// parseSlash decodes "N" or "N/M" into (n, total).
-func parseSlash(s string) (n, total int) {
-	for i, c := range s {
-		if c == '/' {
-			_, _ = fmt.Sscanf(s[:i], "%d", &n)
-			_, _ = fmt.Sscanf(s[i+1:], "%d", &total)
-			return
-		}
-	}
-	_, _ = fmt.Sscanf(s, "%d", &n)
-	return n, 0
 }
 
 // guessMIME sniffs the image MIME type from common magic bytes,

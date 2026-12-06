@@ -41,9 +41,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 	"unicode/utf16"
+
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // Errors returned by this package.
@@ -319,33 +320,10 @@ func (f *File) WriteFile(path string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-asf-*.tmp")
-	if err != nil {
+	return atomicfile.Write(path, func(w io.Writer) error {
+		_, err := w.Write(out)
 		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if _, err := tmp.Write(out); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	})
 }
 
 func (f *File) encode() ([]byte, error) {
@@ -589,19 +567,7 @@ func (f *File) Year() int {
 	case TypeWord:
 		return int(d.Uint32())
 	case TypeString:
-		s := d.String()
-		if len(s) < 4 {
-			return 0
-		}
-		var y int
-		for i := 0; i < 4; i++ {
-			c := s[i]
-			if c < '0' || c > '9' {
-				return 0
-			}
-			y = y*10 + int(c-'0')
-		}
-		return y
+		return textnum.Year(d.String())
 	}
 	return 0
 }
@@ -617,7 +583,7 @@ func (f *File) TrackNumber() (n, total int) {
 	case TypeDWord, TypeWord:
 		return int(d.Uint32()), 0
 	case TypeString:
-		return parseSlashed(d.String())
+		return textnum.Slashed(d.String())
 	}
 	return 0, 0
 }
@@ -625,7 +591,7 @@ func (f *File) TrackNumber() (n, total int) {
 // DiscNumber returns (number, total) from WM/PartOfSet, which is
 // conventionally "n" or "n/total" as a string.
 func (f *File) DiscNumber() (n, total int) {
-	return parseSlashed(f.GetExt(NamePartOfSet))
+	return textnum.Slashed(f.GetExt(NamePartOfSet))
 }
 
 // --- accessors mirroring tunetag.Tag ---------------------------
@@ -678,28 +644,4 @@ func (f *File) SetDiscNumber(n, total int) {
 		return
 	}
 	f.SetExt(NamePartOfSet, fmt.Sprintf("%d", n))
-}
-
-func parseSlashed(s string) (n, total int) {
-	if s == "" {
-		return 0, 0
-	}
-	parts := strings.SplitN(s, "/", 2)
-	n = atoi(parts[0])
-	if len(parts) == 2 {
-		total = atoi(parts[1])
-	}
-	return n, total
-}
-
-func atoi(s string) int {
-	s = strings.TrimSpace(s)
-	var n int
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
 }

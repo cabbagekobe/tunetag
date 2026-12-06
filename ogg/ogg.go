@@ -30,6 +30,7 @@ import (
 	"os"
 
 	"github.com/cabbagekobe/tunetag/flac"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // Codec identifies the audio codec inside the Ogg container.
@@ -202,44 +203,15 @@ func (f *File) Genre() string       { return f.first(FieldGenre) }
 func (f *File) Comment() string     { return f.first(FieldDescription) }
 
 func (f *File) Year() int {
-	s := f.first(FieldDate)
-	if len(s) < 4 {
-		return 0
-	}
-	var y int
-	for i := 0; i < 4; i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0
-		}
-		y = y*10 + int(c-'0')
-	}
-	return y
+	return textnum.Year(f.first(FieldDate))
 }
 
 func (f *File) TrackNumber() (n, total int) {
-	n = atoi(f.first(FieldTrack))
-	total = atoi(f.first(FieldTrackTotal))
-	if total == 0 {
-		// Some files use "n/total" in TRACKNUMBER alone.
-		_, t := parseSlash(f.first(FieldTrack))
-		if t != 0 {
-			total = t
-		}
-	}
-	return n, total
+	return textnum.NumTotal(f.first(FieldTrack), f.first(FieldTrackTotal))
 }
 
 func (f *File) DiscNumber() (n, total int) {
-	n = atoi(f.first(FieldDisc))
-	total = atoi(f.first(FieldDiscTotal))
-	if total == 0 {
-		_, t := parseSlash(f.first(FieldDisc))
-		if t != 0 {
-			total = t
-		}
-	}
-	return n, total
+	return textnum.NumTotal(f.first(FieldDisc), f.first(FieldDiscTotal))
 }
 
 func (f *File) first(key string) string {
@@ -247,31 +219,6 @@ func (f *File) first(key string) string {
 		return ""
 	}
 	return f.Comments.First(key)
-}
-
-func atoi(s string) int {
-	var n int
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
-}
-
-func parseSlash(s string) (n, total int) {
-	idx := -1
-	for i, r := range s {
-		if r == '/' {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return atoi(s), 0
-	}
-	return atoi(s[:idx]), atoi(s[idx+1:])
 }
 
 // --- Ogg page demuxer ------------------------------------------

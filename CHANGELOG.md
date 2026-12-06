@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`Strip` now removes an MP3's ID3v1 trailer too.** It used to empty
+  only the leading ID3v2 tag and leave the trailer in place.
+- **Writes keep the file's permission bits.** Every writer that rewrites
+  through a temporary file replaced the original with a 0600 file. The
+  original mode is now carried over (new files get 0644).
+- **ogg: `TRACKNUMBER=3/12` now reads as (3, 12).** It returned n=0.
+- **FLAC via `Open`: `TRACKNUMBER=3/12` now reports total 12,** matching
+  Ogg.
+- **`Open` on an MP3 with both tags falls back to ID3v1 per field.** It
+  read only one of the two tags, so an ID3v2 tag missing a field hid the
+  ID3v1 value.
+
+### Changed
+
+- Track, disc and year text fields are parsed by one shared set of rules
+  across all formats: surrounding spaces are ignored, and anything other
+  than plain digits (for example `12abc` or `-1`) reads as 0. ID3v2
+  previously rejected surrounding spaces and accepted negative numbers;
+  the FLAC wrapper and the CLI previously read `12abc` as 12.
+- Years must now start with four digits (`2004` or `2004-05-06`).
+  ID3v2 `TYER` and ID3v1 years shorter than four digits (for example
+  `99`) used to be read as-is and now read as 0; FLAC `DATE=20a1` used
+  to read as 20 and now reads as 0.
+
 ## [0.2.3] - 2026-09-24
 
 ### Fixed

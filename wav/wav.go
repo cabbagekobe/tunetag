@@ -40,10 +40,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/cabbagekobe/tunetag/id3v2"
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // Errors returned by this package.
@@ -350,39 +350,11 @@ func (f *File) WriteFile(path string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-wav-*.tmp")
-	if err != nil {
-		closeSrc()
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	err = f.encodeTo(tmp, src)
-	// The source is only read during encodeTo; close it before the
-	// rename below — Windows refuses to replace a file that still
-	// has an open handle.
-	closeSrc()
-	if err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	defer closeSrc()
+	return atomicfile.Write(path, func(w io.Writer) error {
+		defer closeSrc() // before the rename, which Windows needs
+		return f.encodeTo(w, src)
+	})
 }
 
 // source returns the stream raw chunk bodies are copied from: a
@@ -569,19 +541,7 @@ func (f *File) Year() int {
 			return y
 		}
 	}
-	s := f.InfoValue(InfoDate)
-	if len(s) < 4 {
-		return 0
-	}
-	var y int
-	for i := 0; i < 4; i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0
-		}
-		y = y*10 + int(c-'0')
-	}
-	return y
+	return textnum.Year(f.InfoValue(InfoDate))
 }
 
 // TrackNumber returns the (number, total) pair, preferring ID3v2
@@ -592,7 +552,7 @@ func (f *File) TrackNumber() (n, total int) {
 			return a, b
 		}
 	}
-	return parseSlashed(f.InfoValue(InfoTrack))
+	return textnum.Slashed(f.InfoValue(InfoTrack))
 }
 
 // DiscNumber returns the (number, total) pair from ID3v2 only.
@@ -629,29 +589,3 @@ func id3v2GetAlbum(t *id3v2.Tag) string    { return t.Album() }
 func id3v2GetComposer(t *id3v2.Tag) string { return t.Composer() }
 func id3v2GetGenre(t *id3v2.Tag) string    { return t.Genre() }
 func id3v2GetComment(t *id3v2.Tag) string  { return t.Comment() }
-
-// parseSlashed parses "n" or "n/total" into the pair (n, total).
-// Invalid input returns zeros.
-func parseSlashed(s string) (n, total int) {
-	if s == "" {
-		return 0, 0
-	}
-	parts := strings.SplitN(s, "/", 2)
-	n = atoi(parts[0])
-	if len(parts) == 2 {
-		total = atoi(parts[1])
-	}
-	return n, total
-}
-
-func atoi(s string) int {
-	s = strings.TrimSpace(s)
-	var n int
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
-}

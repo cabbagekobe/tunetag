@@ -16,7 +16,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
 )
 
 // Magic is the four-byte stream marker at the start of every FLAC
@@ -280,55 +281,22 @@ func encodedBlocksSize(blocks []Block) (int, error) {
 }
 
 // rewriteAtomic builds a new file (Magic + encoded + audio bytes
-// from src) at a sibling temp path and renames it over path. src is
-// closed before the rename so Windows — which refuses to rename over
-// an open file — succeeds.
+// from src) and renames it over path. src is always closed, and is
+// closed before the rename so Windows succeeds.
 func (f *File) rewriteAtomic(path string, encoded []byte, src *os.File) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-flac-*.tmp")
-	if err != nil {
-		_ = src.Close()
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if _, err := tmp.Write(Magic[:]); err != nil {
-		cleanup()
-		_ = src.Close()
-		return err
-	}
-	if _, err := tmp.Write(encoded); err != nil {
-		cleanup()
-		_ = src.Close()
-		return err
-	}
-	if _, err := io.Copy(tmp, src); err != nil {
-		cleanup()
-		_ = src.Close()
-		return err
-	}
-	// Close the source BEFORE the rename. Windows refuses to rename
-	// over a file that is still open in any handle.
-	if err := src.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	defer func() { _ = src.Close() }()
+	return atomicfile.Write(path, func(w io.Writer) error {
+		if _, err := w.Write(Magic[:]); err != nil {
+			return err
+		}
+		if _, err := w.Write(encoded); err != nil {
+			return err
+		}
+		if _, err := io.Copy(w, src); err != nil {
+			return err
+		}
+		return src.Close()
+	})
 }
 
 func scanMetadataSize(f *os.File) (uint32, error) {

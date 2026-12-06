@@ -152,7 +152,8 @@ func detectAPEFooter(rs io.ReadSeeker, end int64) (Format, bool) {
 // Open auto-detects the container at path and returns a read-only
 // Tag for the most informative metadata block in the file.
 //
-//   - MP3: ID3v2 if present, otherwise ID3v1.
+//   - MP3: ID3v2 and ID3v1 together; each field comes from ID3v2
+//     when set there, otherwise from ID3v1.
 //   - FLAC / MP4: the corresponding format-specific reader.
 //   - WAV: embedded "id3 " chunk if present, else LIST/INFO.
 //   - AIFF / AIFC: embedded "ID3 " chunk if present, else
@@ -179,18 +180,12 @@ func Open(path string) (Tag, error) {
 		return nil, err
 	}
 	switch format {
-	case FormatID3v2:
-		t, err := id3v2.ReadFile(path)
+	case FormatID3v2, FormatID3v1:
+		m, err := OpenMP3(path)
 		if err != nil {
 			return nil, err
 		}
-		return &mp3Tag{v2: t}, nil
-	case FormatID3v1:
-		t, err := id3v1.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		return &mp3Tag{v1: t}, nil
+		return &mp3Tag{v2: m.V2, v1: m.V1}, nil
 	case FormatFLAC:
 		fl, err := flac.ReadFile(path)
 		if err != nil {
@@ -301,9 +296,8 @@ func OpenAIFF(path string) (*aiff.File, error) {
 	return aiff.ReadFile(path)
 }
 
-// OpenOgg opens an Ogg (Vorbis or Opus) file. The returned
-// *ogg.File is read-only; writing Ogg comments is not yet
-// implemented.
+// OpenOgg opens an Ogg (Vorbis or Opus) file for read-write
+// access to its Vorbis Comment header.
 func OpenOgg(path string) (*ogg.File, error) {
 	return ogg.ReadFile(path)
 }

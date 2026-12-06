@@ -1,0 +1,53 @@
+// Package atomicfile replaces a file's contents via a sibling
+// temporary file and a rename, so readers never see a partial write.
+package atomicfile
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// Write creates a temporary file next to path, lets fn fill it,
+// syncs it and renames it over path. The permission bits of an
+// existing path are kept; a new path gets 0644. On any error the
+// temporary file is removed and path is left untouched.
+//
+// fn must release any handle it holds on path before returning:
+// Windows refuses to rename over a file that is still open.
+func Write(path string, fn func(w io.Writer) error) (err error) {
+	mode := fs.FileMode(0o644)
+	if st, statErr := os.Stat(path); statErr == nil {
+		mode = st.Mode().Perm()
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return statErr
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tunetag-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := fn(tmp); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}

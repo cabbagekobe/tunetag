@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
 )
 
 // WriteFile rewrites path with the current Vorbis Comment.
@@ -74,62 +75,32 @@ func (f *File) WriteFile(path string) error {
 	}
 	seqShift := int64(len(newPages)) - int64(layout.commentPageCount)
 
-	// Build output.
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-ogg-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	// 1. Copy everything up to (but not including) the first
-	//    comment page.
-	if _, err := src.Seek(0, io.SeekStart); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := io.CopyN(tmp, src, layout.commentStart); err != nil {
-		cleanup()
-		return err
-	}
-	// 2. Skip over the original comment pages.
-	if _, err := src.Seek(layout.commentEnd-layout.commentStart, io.SeekCurrent); err != nil {
-		cleanup()
-		return err
-	}
-	// 3. Write the new comment pages.
-	for _, p := range newPages {
-		if _, err := tmp.Write(p); err != nil {
-			cleanup()
+	return atomicfile.Write(path, func(w io.Writer) error {
+		// 1. Copy everything up to (but not including) the first
+		//    comment page.
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-	}
-	// 4. Stream every remaining page, fixing seqnum + CRC for
-	//    those belonging to the comment packet's stream.
-	if err := streamPagesAdjustingSeq(tmp, src, f.Serial, seqShift); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := src.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+		if _, err := io.CopyN(w, src, layout.commentStart); err != nil {
+			return err
+		}
+		// 2. Skip over the original comment pages.
+		if _, err := src.Seek(layout.commentEnd-layout.commentStart, io.SeekCurrent); err != nil {
+			return err
+		}
+		// 3. Write the new comment pages.
+		for _, p := range newPages {
+			if _, err := w.Write(p); err != nil {
+				return err
+			}
+		}
+		// 4. Stream every remaining page, fixing seqnum + CRC for
+		//    those belonging to the comment packet's stream.
+		if err := streamPagesAdjustingSeq(w, src, f.Serial, seqShift); err != nil {
+			return err
+		}
+		return src.Close()
+	})
 }
 
 // pageLayout summarises the byte ranges within an Ogg file that
