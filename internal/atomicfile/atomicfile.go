@@ -12,8 +12,10 @@ import (
 
 // Write creates a temporary file next to path, lets fn fill it,
 // syncs it and renames it over path. The permission bits of an
-// existing path are kept; a new path gets 0644. On any error the
-// temporary file is removed and path is left untouched.
+// existing path are kept; a new path gets 0644. Filesystems that
+// refuse chmod (some SMB, FUSE and exFAT mounts) keep whatever mode
+// the temporary file got. On any other error the temporary file is
+// removed and path is left untouched.
 //
 // fn must release any handle it holds on path before returning:
 // Windows refuses to rename over a file that is still open.
@@ -40,9 +42,7 @@ func Write(path string, fn func(w io.Writer) error) (err error) {
 	if err := fn(tmp); err != nil {
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		return err
-	}
+	_ = tmp.Chmod(mode)
 	if err := tmp.Sync(); err != nil {
 		return err
 	}

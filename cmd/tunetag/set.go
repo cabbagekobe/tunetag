@@ -40,6 +40,16 @@ func cmdSet(args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
+	if sf.track != "" {
+		if err := checkSlashedFlag("track", sf.track); err != nil {
+			return err
+		}
+	}
+	if sf.disc != "" {
+		if err := checkSlashedFlag("disc", sf.disc); err != nil {
+			return err
+		}
+	}
 
 	format, err := detect(path)
 	if err != nil {

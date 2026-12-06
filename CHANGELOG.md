@@ -27,7 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   across all formats: surrounding spaces are ignored, and anything other
   than plain digits (for example `12abc` or `-1`) reads as 0. ID3v2
   previously rejected surrounding spaces and accepted negative numbers;
-  the FLAC wrapper and the CLI previously read `12abc` as 12.
+  the FLAC wrapper previously read `12abc` as 12.
+- `tunetag set --track` / `--disc` now rejects a value that is not `N`
+  or `N/M` instead of writing a misparsed number (`12abc` used to write
+  12; with the stricter parsing it would have written 0).
 - Years must now start with four digits (`2004` or `2004-05-06`).
   ID3v2 `TYER` and ID3v1 years shorter than four digits (for example
   `99`) used to be read as-is and now read as 0; FLAC `DATE=20a1` used

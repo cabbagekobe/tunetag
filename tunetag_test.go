@@ -1121,6 +1121,32 @@ func TestStrip_ID3v2_AlsoRemovesID3v1(t *testing.T) {
 	}
 }
 
+// A read-only MP3 must make Strip fail before anything changes, not
+// halfway between emptying ID3v2 and truncating ID3v1.
+func TestStrip_ReadOnlyMP3LeftUntouched(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions enforced for a non-root user")
+	}
+	tag := &id3v2.Tag{Version: id3v2.V24, Padding: 0}
+	tag.SetTitle("X")
+	var buf bytes.Buffer
+	_ = tag.Encode(&buf)
+	buf.Write([]byte("AUDIO"))
+	_ = (&id3v1.Tag{Title: "v1", Genre: id3v1.GenreNone}).Encode(&buf)
+	p := writeFile(t, "x.mp3", buf.Bytes())
+	if err := os.Chmod(p, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Strip(p); err == nil {
+		t.Fatal("Strip on a read-only file succeeded, want an error")
+	}
+	got, _ := os.ReadFile(p)
+	if !bytes.Equal(got, buf.Bytes()) {
+		t.Errorf("read-only file was modified by a failed Strip")
+	}
+}
+
 func TestStrip_PreservesFileMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission bits are not meaningful on Windows")

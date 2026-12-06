@@ -31,7 +31,9 @@ func Slashed(s string) (n, total int) {
 
 // Year returns the leading four-digit year of s ("2004" or
 // "2004-05-06"), or 0 when s does not start with four digits.
+// Surrounding spaces are ignored.
 func Year(s string) int {
+	s = strings.TrimSpace(s)
 	if len(s) < 4 {
 		return 0
 	}
