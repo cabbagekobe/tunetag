@@ -50,6 +50,11 @@ func cmdSet(args []string) error {
 			return err
 		}
 	}
+	if sf.year != "" {
+		if err := checkYearFlag(sf.year); err != nil {
+			return err
+		}
+	}
 
 	format, err := detect(path)
 	if err != nil {
@@ -307,24 +312,7 @@ func setASF(path string, sf *setFlags) error {
 		f.SetAlbum(sf.album)
 	}
 	if sf.year != "" {
-		// Accept both "YYYY" and arbitrary "YYYY-MM-DD" strings.
-		y := 0
-		for _, c := range sf.year {
-			if c < '0' || c > '9' {
-				break
-			}
-			y = y*10 + int(c-'0')
-			if y > 99999 {
-				y = 0
-				break
-			}
-		}
-		if y != 0 {
-			f.SetYear(y)
-		} else {
-			// fall back to literal storage
-			f.SetExt(asf.NameYear, sf.year)
-		}
+		f.SetYear(textnum.Year(sf.year))
 	}
 	if sf.genre != "" {
 		f.SetGenre(sf.genre)

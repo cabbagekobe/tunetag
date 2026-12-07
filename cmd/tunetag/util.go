@@ -3,9 +3,11 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/cabbagekobe/tunetag"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // detect opens path and returns the auto-detected container format.
@@ -19,16 +21,25 @@ func detect(path string) (tunetag.Format, error) {
 }
 
 // checkSlashedFlag rejects a --track / --disc value that is not "n"
-// or "n/total" in plain digits, so a typo cannot silently write 0.
+// or "n/total" in plain digits up to 65535 (the MP4 field width), so
+// a typo cannot silently write 0 or a wrapped number.
 func checkSlashedFlag(name, s string) error {
 	parts := strings.Split(s, "/")
 	ok := len(parts) <= 2
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		ok = ok && part != "" && strings.Trim(part, "0123456789") == ""
+		_, err := strconv.ParseUint(part, 10, 16)
+		ok = ok && err == nil
 	}
 	if !ok {
-		return fmt.Errorf("set: --%s %q: want N or N/M", name, s)
+		return fmt.Errorf("set: --%s %q: want N or N/M (0-65535)", name, s)
+	}
+	return nil
+}
+
+// checkYearFlag rejects a --year value that readers would parse as 0.
+func checkYearFlag(s string) error {
+	if textnum.Year(s) == 0 {
+		return fmt.Errorf("set: --year %q: want YYYY or YYYY-MM-DD", s)
 	}
 	return nil
 }

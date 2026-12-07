@@ -29,8 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   previously rejected surrounding spaces and accepted negative numbers;
   the FLAC wrapper previously read `12abc` as 12.
 - `tunetag set --track` / `--disc` now rejects a value that is not `N`
-  or `N/M` instead of writing a misparsed number (`12abc` used to write
-  12; with the stricter parsing it would have written 0).
+  or `N/M` in plain digits from 0 to 65535, instead of writing a
+  misparsed number (`12abc` used to write 12, `70000` wrapped to 4464
+  in MP4, and spaces were stored verbatim).
+- `tunetag set --year` now rejects a value that does not start with
+  four digits, since readers would parse it as 0. ASF no longer falls
+  back to storing such a value as text.
 - Years must now start with four digits (`2004` or `2004-05-06`).
   ID3v2 `TYER` and ID3v1 years shorter than four digits (for example
   `99`) used to be read as-is and now read as 0; FLAC `DATE=20a1` used
