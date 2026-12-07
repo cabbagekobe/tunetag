@@ -95,14 +95,8 @@ func Detect(rs io.ReadSeeker) (Format, error) {
 		}
 	}
 	// Fall back to ID3v1 trailer detection.
-	if end >= id3v1.TagSize {
-		if _, err := rs.Seek(end-id3v1.TagSize, io.SeekStart); err != nil {
-			return FormatUnknown, err
-		}
-		var marker [3]byte
-		if _, err := io.ReadFull(rs, marker[:]); err == nil && marker[0] == 'T' && marker[1] == 'A' && marker[2] == 'G' {
-			return FormatID3v1, nil
-		}
+	if _, err := id3v1.Read(rs); err == nil {
+		return FormatID3v1, nil
 	}
 	// Nothing matched. 12 bytes is the smallest non-ASF format
 	// header we recognise (RIFF+size+WAVE / FORM+size+AIFF /

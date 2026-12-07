@@ -3,6 +3,7 @@ package atomicfile
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -75,5 +76,55 @@ func TestWrite_ErrorLeavesOriginalAndNoTemp(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 1 {
 		t.Errorf("temp file left behind: %d entries", len(entries))
+	}
+}
+
+func TestWrite_ThroughSymlinkUpdatesTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "lib", "song")
+	if err := os.Mkdir(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(link, writeString("new")); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Lstat(link); st.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("link replaced by a regular file (mode %v)", st.Mode())
+	}
+	if got, _ := os.ReadFile(target); string(got) != "new" {
+		t.Errorf("target = %q, want new", got)
+	}
+}
+
+func TestWrite_KeepsSetgid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no setgid on Windows")
+	}
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o750|fs.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(p); st.Mode()&fs.ModeSetgid == 0 {
+		t.Skip("filesystem or group membership does not allow setgid here")
+	}
+	if err := Write(p, writeString("new")); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(p)
+	if st.Mode()&fs.ModeSetgid == 0 || st.Mode().Perm() != 0o750 {
+		t.Errorf("mode = %v, want setgid with 750", st.Mode())
 	}
 }
