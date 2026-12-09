@@ -1,6 +1,6 @@
 package id3v2
 
-import "strconv"
+import "github.com/cabbagekobe/tunetag/internal/textnum"
 
 // firstText returns the first value of the first TextFrame with id,
 // or "".
@@ -26,23 +26,16 @@ func (t *Tag) Genre() string       { return t.firstText("TCON") }
 // Year extracts a four-digit year from TYER (v2.3) or the leading
 // digits of TDRC (v2.4). Returns 0 if neither is present or parses.
 func (t *Tag) Year() int {
-	if v := t.firstText("TYER"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
+	if y := textnum.Year(t.firstText("TYER")); y != 0 {
+		return y
 	}
-	if v := t.firstText("TDRC"); len(v) >= 4 {
-		if n, err := strconv.Atoi(v[:4]); err == nil {
-			return n
-		}
-	}
-	return 0
+	return textnum.Year(t.firstText("TDRC"))
 }
 
 // TrackNumber and DiscNumber parse "n/total" or "n" from TRCK and
 // TPOS respectively. Missing components are 0.
-func (t *Tag) TrackNumber() (n, total int) { return parseSlashed(t.firstText("TRCK")) }
-func (t *Tag) DiscNumber() (n, total int)  { return parseSlashed(t.firstText("TPOS")) }
+func (t *Tag) TrackNumber() (n, total int) { return textnum.Slashed(t.firstText("TRCK")) }
+func (t *Tag) DiscNumber() (n, total int)  { return textnum.Slashed(t.firstText("TPOS")) }
 
 // Comment returns the text of the first COMM frame, or "".
 func (t *Tag) Comment() string {
@@ -111,18 +104,3 @@ func (t *Tag) SetAlbumArtist(s string) { t.SetText("TPE2", s) }
 func (t *Tag) SetAlbum(s string)       { t.SetText("TALB", s) }
 func (t *Tag) SetComposer(s string)    { t.SetText("TCOM", s) }
 func (t *Tag) SetGenre(s string)       { t.SetText("TCON", s) }
-
-func parseSlashed(s string) (n, total int) {
-	if s == "" {
-		return 0, 0
-	}
-	for i, c := range s {
-		if c == '/' {
-			n, _ = strconv.Atoi(s[:i])
-			total, _ = strconv.Atoi(s[i+1:])
-			return
-		}
-	}
-	n, _ = strconv.Atoi(s)
-	return n, 0
-}

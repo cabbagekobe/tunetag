@@ -1,8 +1,6 @@
 package tunetag
 
 import (
-	"fmt"
-
 	"github.com/cabbagekobe/tunetag/aac"
 	"github.com/cabbagekobe/tunetag/aiff"
 	"github.com/cabbagekobe/tunetag/ape"
@@ -10,6 +8,7 @@ import (
 	"github.com/cabbagekobe/tunetag/flac"
 	"github.com/cabbagekobe/tunetag/id3v1"
 	"github.com/cabbagekobe/tunetag/id3v2"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 	"github.com/cabbagekobe/tunetag/mp4"
 	"github.com/cabbagekobe/tunetag/ogg"
 	"github.com/cabbagekobe/tunetag/wav"
@@ -63,10 +62,8 @@ func (m *mp3Tag) Year() int {
 	if m.v2 != nil && m.v2.Year() != 0 {
 		return m.v2.Year()
 	}
-	if m.v1 != nil && m.v1.Year != "" {
-		var y int
-		_, _ = fmt.Sscanf(m.v1.Year, "%d", &y)
-		return y
+	if m.v1 != nil {
+		return textnum.Year(m.v1.Year)
 	}
 	return 0
 }
@@ -166,21 +163,15 @@ func (f *flacTag) Genre() string       { return firstVC(f.vc(), "GENRE") }
 func (f *flacTag) Comment() string     { return firstVC(f.vc(), "DESCRIPTION") }
 
 func (f *flacTag) Year() int {
-	s := firstVC(f.vc(), "DATE")
-	if len(s) < 4 {
-		return 0
-	}
-	var y int
-	_, _ = fmt.Sscanf(s[:4], "%d", &y)
-	return y
+	return textnum.Year(firstVC(f.vc(), "DATE"))
 }
 
 func (f *flacTag) TrackNumber() (n, total int) {
-	return numTotal(firstVC(f.vc(), "TRACKNUMBER"), firstVC(f.vc(), "TRACKTOTAL"))
+	return textnum.NumTotal(firstVC(f.vc(), "TRACKNUMBER"), firstVC(f.vc(), "TRACKTOTAL"))
 }
 
 func (f *flacTag) DiscNumber() (n, total int) {
-	return numTotal(firstVC(f.vc(), "DISCNUMBER"), firstVC(f.vc(), "DISCTOTAL"))
+	return textnum.NumTotal(firstVC(f.vc(), "DISCNUMBER"), firstVC(f.vc(), "DISCTOTAL"))
 }
 
 func (f *flacTag) Pictures() []Picture {
@@ -248,17 +239,6 @@ func firstVC(vc *flac.VorbisComment, key string) string {
 		return ""
 	}
 	return vc.First(key)
-}
-
-// numTotal parses two stringified integers into (n, t).
-func numTotal(num, total string) (n, t int) {
-	if num != "" {
-		_, _ = fmt.Sscanf(num, "%d", &n)
-	}
-	if total != "" {
-		_, _ = fmt.Sscanf(total, "%d", &t)
-	}
-	return
 }
 
 // wavTag adapts a *wav.File to the read-only Tag interface. The

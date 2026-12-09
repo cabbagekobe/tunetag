@@ -11,6 +11,7 @@ import (
 	"github.com/cabbagekobe/tunetag/asf"
 	"github.com/cabbagekobe/tunetag/flac"
 	"github.com/cabbagekobe/tunetag/id3v2"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 	"github.com/cabbagekobe/tunetag/mp4"
 	"github.com/cabbagekobe/tunetag/ogg"
 	"github.com/cabbagekobe/tunetag/wav"
@@ -38,6 +39,21 @@ func cmdSet(args []string) error {
 	fs.StringVar(&sf.comment, "comment", "", "set comment")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	if sf.track != "" {
+		if err := checkSlashedFlag("track", sf.track); err != nil {
+			return err
+		}
+	}
+	if sf.disc != "" {
+		if err := checkSlashedFlag("disc", sf.disc); err != nil {
+			return err
+		}
+	}
+	if sf.year != "" {
+		if err := checkYearFlag(sf.year); err != nil {
+			return err
+		}
 	}
 
 	format, err := detect(path)
@@ -167,11 +183,11 @@ func setMP4(path string, sf *setFlags) error {
 		f.Tag.SetComposer(sf.composer)
 	}
 	if sf.track != "" {
-		n, total := parseSlash(sf.track)
+		n, total := textnum.Slashed(sf.track)
 		f.Tag.SetTrack(uint16(n), uint16(total))
 	}
 	if sf.disc != "" {
-		n, total := parseSlash(sf.disc)
+		n, total := textnum.Slashed(sf.disc)
 		f.Tag.SetDisc(uint16(n), uint16(total))
 	}
 	if sf.comment != "" {
@@ -296,24 +312,7 @@ func setASF(path string, sf *setFlags) error {
 		f.SetAlbum(sf.album)
 	}
 	if sf.year != "" {
-		// Accept both "YYYY" and arbitrary "YYYY-MM-DD" strings.
-		y := 0
-		for _, c := range sf.year {
-			if c < '0' || c > '9' {
-				break
-			}
-			y = y*10 + int(c-'0')
-			if y > 99999 {
-				y = 0
-				break
-			}
-		}
-		if y != 0 {
-			f.SetYear(y)
-		} else {
-			// fall back to literal storage
-			f.SetExt(asf.NameYear, sf.year)
-		}
+		f.SetYear(textnum.Year(sf.year))
 	}
 	if sf.genre != "" {
 		f.SetGenre(sf.genre)
@@ -322,12 +321,12 @@ func setASF(path string, sf *setFlags) error {
 		f.SetComposer(sf.composer)
 	}
 	if sf.track != "" {
-		n, total := parseSlash(sf.track)
-		f.SetTrackNumber(int(n), int(total))
+		n, total := textnum.Slashed(sf.track)
+		f.SetTrackNumber(n, total)
 	}
 	if sf.disc != "" {
-		n, total := parseSlash(sf.disc)
-		f.SetDiscNumber(int(n), int(total))
+		n, total := textnum.Slashed(sf.disc)
+		f.SetDiscNumber(n, total)
 	}
 	if sf.comment != "" {
 		f.Description = sf.comment

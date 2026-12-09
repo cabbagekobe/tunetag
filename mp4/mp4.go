@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 )
 
 // Sentinel errors returned by Read / WriteFile.
@@ -441,41 +440,6 @@ func (f *File) absoluteMoovBodyOffset(path string) (int64, error) {
 		}
 	}
 	return 0, ErrNoMoov
-}
-
-// rewriteAtomic is reserved for Phase 6 (Tier 2/3) writes. It is
-// declared here so subsequent phases can plug in without touching
-// this file's exported surface.
-//
-//nolint:unused
-func (f *File) rewriteAtomic(path string, build func() ([]byte, error)) error {
-	body, err := build()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-mp4-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if _, err := tmp.Write(body); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return os.Rename(tmpPath, path)
 }
 
 // EncodedMoovBytes returns a freshly built moov body with the

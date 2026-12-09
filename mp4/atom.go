@@ -118,26 +118,6 @@ func scanTopLevel(r io.ReaderAt, fileSize int64) ([]Box, error) {
 	return boxes, nil
 }
 
-// scanChildren reads child boxes within a parent body. Kept as a
-// sibling of scanTopLevel for forward use by deeper traversal paths
-// (see rewriteAtomic in mp4.go for the same forward-use pattern).
-//
-//nolint:unused
-func scanChildren(r io.ReaderAt, parentBody, parentLen int64) ([]Box, error) {
-	end := parentBody + parentLen
-	var boxes []Box
-	off := parentBody
-	for off < end {
-		b, err := readBoxHeader(r, off, end)
-		if err != nil {
-			return nil, err
-		}
-		boxes = append(boxes, b)
-		off += int64(b.Size)
-	}
-	return boxes, nil
-}
-
 // readBoxBody returns the body bytes of b.
 func readBoxBody(r io.ReaderAt, b Box) ([]byte, error) {
 	body := make([]byte, b.BodyLen)

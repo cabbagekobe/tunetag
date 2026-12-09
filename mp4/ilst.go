@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strings"
+
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // Standard iTunes 4-byte keys. The leading 0xA9 byte is the
@@ -269,19 +271,7 @@ func (l *Ilst) Date() string        { return firstString(l, KeyDate) }
 
 // Year returns the leading 4-digit year of the ©day field, or 0.
 func (l *Ilst) Year() int {
-	s := l.Date()
-	if len(s) < 4 {
-		return 0
-	}
-	year := 0
-	for i := 0; i < 4; i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0
-		}
-		year = year*10 + int(c-'0')
-	}
-	return year
+	return textnum.Year(l.Date())
 }
 
 func (l *Ilst) Track() (n, total uint16) {

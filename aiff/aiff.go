@@ -38,10 +38,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/cabbagekobe/tunetag/id3v2"
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
 )
 
 // Errors returned by this package.
@@ -238,39 +238,11 @@ func (f *File) WriteFile(path string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-aiff-*.tmp")
-	if err != nil {
-		closeSrc()
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	err = f.encodeTo(tmp, src)
-	// The source is only read during encodeTo; close it before the
-	// rename below — Windows refuses to replace a file that still
-	// has an open handle.
-	closeSrc()
-	if err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	defer closeSrc()
+	return atomicfile.Write(path, func(w io.Writer) error {
+		defer closeSrc() // before the rename, which Windows needs
+		return f.encodeTo(w, src)
+	})
 }
 
 // source returns the stream raw chunk bodies are copied from: a

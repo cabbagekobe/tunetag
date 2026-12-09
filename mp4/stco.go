@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
+
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
 )
 
 // ErrStcoOverflow signals that a 32-bit stco entry would exceed
@@ -365,45 +367,21 @@ func (s *rawTopLevelSet) writeWithMoovReplaced(path string, newMoov []byte) erro
 	if s.moovIdx < 0 {
 		return ErrNoMoov
 	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-mp4-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-
-	for i, b := range s.boxes {
-		if i == s.moovIdx {
-			if err := writeBox(tmp, fourCC("moov"), newMoov); err != nil {
-				cleanup()
+	return atomicfile.Write(path, func(w io.Writer) error {
+		for i, b := range s.boxes {
+			if i == s.moovIdx {
+				if err := writeBox(w, fourCC("moov"), newMoov); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := w.Write(b.hdr); err != nil {
 				return err
 			}
-			continue
+			if _, err := w.Write(b.body); err != nil {
+				return err
+			}
 		}
-		if _, err := tmp.Write(b.hdr); err != nil {
-			cleanup()
-			return err
-		}
-		if _, err := tmp.Write(b.body); err != nil {
-			cleanup()
-			return err
-		}
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+		return nil
+	})
 }

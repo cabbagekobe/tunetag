@@ -21,10 +21,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/cabbagekobe/tunetag/id3v1"
 	"github.com/cabbagekobe/tunetag/id3v2"
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // Errors returned by this package.
@@ -202,15 +203,8 @@ func (f *File) Year() int {
 	if f.V2 != nil && f.V2.Year() != 0 {
 		return f.V2.Year()
 	}
-	if f.V1 != nil && f.V1.Year != "" {
-		var y int
-		for _, c := range f.V1.Year {
-			if c < '0' || c > '9' {
-				return 0
-			}
-			y = y*10 + int(c-'0')
-		}
-		return y
+	if f.V1 != nil {
+		return textnum.Year(f.V1.Year)
 	}
 	return 0
 }
@@ -273,43 +267,15 @@ func (f *File) WriteFile(path string) error {
 		}
 	}
 
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-aac-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if _, err := tmp.Write(prefix.Bytes()); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(audio); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(suffix.Bytes()); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
 	if err := src.Close(); err != nil {
-		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, func(w io.Writer) error {
+		for _, b := range [][]byte{prefix.Bytes(), audio, suffix.Bytes()} {
+			if _, err := w.Write(b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

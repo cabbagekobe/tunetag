@@ -41,8 +41,8 @@ type Tag struct {
 }
 
 // Read parses the last 128 bytes of rs as an ID3v1 trailer. If the
-// stream is shorter than 128 bytes or does not end in "TAG", ErrNoTag
-// is returned.
+// stream is shorter than 128 bytes or does not end in a trailer (see
+// IsTrailer), ErrNoTag is returned.
 func Read(rs io.ReadSeeker) (*Tag, error) {
 	end, err := rs.Seek(0, io.SeekEnd)
 	if err != nil {
@@ -58,7 +58,7 @@ func Read(rs io.ReadSeeker) (*Tag, error) {
 	if _, err := io.ReadFull(rs, buf[:]); err != nil {
 		return nil, err
 	}
-	if buf[0] != 'T' || buf[1] != 'A' || buf[2] != 'G' {
+	if !IsTrailer(buf[:]) {
 		return nil, ErrNoTag
 	}
 	t := &Tag{
@@ -179,11 +179,27 @@ func hasTrailer(f *os.File) (bool, error) {
 	if _, err := f.Seek(-TagSize, io.SeekEnd); err != nil {
 		return false, err
 	}
-	var marker [3]byte
-	if _, err := io.ReadFull(f, marker[:]); err != nil {
+	var buf [TagSize]byte
+	if _, err := io.ReadFull(f, buf[:]); err != nil {
 		return false, err
 	}
-	return marker == magic, nil
+	return IsTrailer(buf[:]), nil
+}
+
+// IsTrailer reports whether buf, the last TagSize bytes of a file, is
+// an ID3v1 trailer. "TAG" alone also turns up in audio data by chance,
+// so the year slot must hold printable ASCII or NULs as well, which
+// binary audio rarely does.
+func IsTrailer(buf []byte) bool {
+	if len(buf) != TagSize || [3]byte(buf[:3]) != magic {
+		return false
+	}
+	for _, c := range buf[93:97] {
+		if c != 0 && (c < ' ' || c > '~') {
+			return false
+		}
+	}
+	return true
 }
 
 func trimPad(b []byte) string {

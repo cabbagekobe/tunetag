@@ -721,3 +721,47 @@ func TestRead_SeekableButShorter(t *testing.T) {
 	pos, _ := rs.Seek(0, io.SeekCurrent)
 	_ = pos // implementation does not promise restoration, but must not crash.
 }
+
+// audioLookingLikeTag is 128 bytes that start with "TAG" by chance but
+// whose year slot holds binary data, as MPEG audio would.
+func audioLookingLikeTag() []byte {
+	b := make([]byte, TagSize)
+	copy(b, "TAG")
+	copy(b[93:97], []byte{0x01, 0xff, 0x7f, 0x10})
+	return b
+}
+
+func TestRead_RejectsTAGWithBinaryYear(t *testing.T) {
+	if _, err := Read(bytes.NewReader(audioLookingLikeTag())); !errors.Is(err, ErrNoTag) {
+		t.Errorf("err = %v, want ErrNoTag", err)
+	}
+}
+
+func TestStripFile_KeepsAudioThatStartsWithTAG(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f.bin")
+	audio := append([]byte("AUDIO"), audioLookingLikeTag()...)
+	if err := os.WriteFile(p, audio, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := StripFile(p); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(p); !bytes.Equal(data, audio) {
+		t.Errorf("StripFile truncated audio: len %d, want %d", len(data), len(audio))
+	}
+}
+
+func TestWriteFile_AppendsAfterAudioThatStartsWithTAG(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f.bin")
+	audio := append([]byte("AUDIO"), audioLookingLikeTag()...)
+	if err := os.WriteFile(p, audio, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Tag{Title: "X", Genre: GenreNone}).WriteFile(p); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(p)
+	if len(data) != len(audio)+TagSize || !bytes.Equal(data[:len(audio)], audio) {
+		t.Errorf("WriteFile overwrote audio: len %d, want %d", len(data), len(audio)+TagSize)
+	}
+}

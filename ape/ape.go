@@ -25,8 +25,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/cabbagekobe/tunetag/id3v1"
+	"github.com/cabbagekobe/tunetag/internal/atomicfile"
+	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
 
 // Preamble is the 8-byte sentinel at the start of an APE header or
@@ -200,16 +203,14 @@ func locateFooter(rs io.ReadSeeker, end int64) (int64, error) {
 	}
 	// Case 2: footer before a 128-byte ID3v1 trailer.
 	if end >= 128+32 {
-		if _, err := rs.Seek(end-128, io.SeekStart); err != nil {
-			return 0, err
-		}
-		var tag3 [3]byte
-		if _, err := io.ReadFull(rs, tag3[:]); err == nil && string(tag3[:]) == "TAG" {
+		if _, err := id3v1.Read(rs); err == nil {
 			if ok, err := tryAt(end - 128 - 32); err != nil {
 				return 0, err
 			} else if ok {
 				return end - 128 - 32, nil
 			}
+		} else if !errors.Is(err, id3v1.ErrNoTag) {
+			return 0, err
 		}
 	}
 	return 0, ErrNoTag
@@ -391,7 +392,7 @@ func (t *Tag) WriteFile(path string) error {
 		return err
 	}
 	// Discover existing layout: where does the audio body end?
-	audioEnd, id3v1, err := scanTrailers(src, end)
+	audioEnd, v1, err := scanTrailers(src, end)
 	if err != nil {
 		return err
 	}
@@ -402,71 +403,38 @@ func (t *Tag) WriteFile(path string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tunetag-ape-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if _, err := io.CopyN(tmp, src, audioEnd); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(tagBytes); err != nil {
-		cleanup()
-		return err
-	}
-	if len(id3v1) > 0 {
-		if _, err := tmp.Write(id3v1); err != nil {
-			cleanup()
+	return atomicfile.Write(path, func(w io.Writer) error {
+		if _, err := io.CopyN(w, src, audioEnd); err != nil {
 			return err
 		}
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := src.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+		if _, err := w.Write(tagBytes); err != nil {
+			return err
+		}
+		if _, err := w.Write(v1); err != nil {
+			return err
+		}
+		return src.Close()
+	})
 }
 
 // scanTrailers returns the offset at which the original audio body
 // ends and a copy of any ID3v1 trailer found. Any existing APEv2
 // tag is treated as not part of the audio body.
-func scanTrailers(rs io.ReadSeeker, end int64) (audioEnd int64, id3v1 []byte, err error) {
+func scanTrailers(rs io.ReadSeeker, end int64) (audioEnd int64, v1 []byte, err error) {
 	audioEnd = end
-	if end >= 128 {
-		if _, err := rs.Seek(end-128, io.SeekStart); err != nil {
+	if end >= id3v1.TagSize {
+		if _, err := rs.Seek(end-id3v1.TagSize, io.SeekStart); err != nil {
 			return 0, nil, err
 		}
-		var tag3 [3]byte
-		if _, err := io.ReadFull(rs, tag3[:]); err != nil {
+		buf := make([]byte, id3v1.TagSize)
+		if _, err := io.ReadFull(rs, buf); err != nil {
 			return 0, nil, err
 		}
-		if string(tag3[:]) == "TAG" {
-			if _, err := rs.Seek(end-128, io.SeekStart); err != nil {
-				return 0, nil, err
-			}
-			id3v1 = make([]byte, 128)
-			if _, err := io.ReadFull(rs, id3v1); err != nil {
-				return 0, nil, err
-			}
-			audioEnd = end - 128
+		// A footer at EOF means the tag itself ends the file, so text
+		// inside it that reads like an ID3v1 trailer is not one.
+		if id3v1.IsTrailer(buf) && !bytes.Equal(buf[id3v1.TagSize-32:][:8], Preamble[:]) {
+			v1 = buf
+			audioEnd = end - id3v1.TagSize
 		}
 	}
 	// Look for APE footer at audioEnd-32.
@@ -488,7 +456,7 @@ func scanTrailers(rs io.ReadSeeker, end int64) (audioEnd int64, id3v1 []byte, er
 			audioEnd -= total
 		}
 	}
-	return audioEnd, id3v1, nil
+	return audioEnd, v1, nil
 }
 
 // --- convenience accessors -------------------------------------
@@ -516,44 +484,8 @@ func (t *Tag) Genre() string       { return t.Get(KeyGenre) }
 func (t *Tag) Comment() string     { return t.Get(KeyComment) }
 
 func (t *Tag) Year() int {
-	s := t.Get(KeyYear)
-	if len(s) < 4 {
-		return 0
-	}
-	var y int
-	for i := 0; i < 4; i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0
-		}
-		y = y*10 + int(c-'0')
-	}
-	return y
+	return textnum.Year(t.Get(KeyYear))
 }
 
-func (t *Tag) TrackNumber() (n, total int) { return parseSlashed(t.Get(KeyTrack)) }
-func (t *Tag) DiscNumber() (n, total int)  { return parseSlashed(t.Get(KeyDisc)) }
-
-func parseSlashed(s string) (n, total int) {
-	if s == "" {
-		return 0, 0
-	}
-	parts := strings.SplitN(s, "/", 2)
-	n = atoi(parts[0])
-	if len(parts) == 2 {
-		total = atoi(parts[1])
-	}
-	return n, total
-}
-
-func atoi(s string) int {
-	s = strings.TrimSpace(s)
-	var n int
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
-}
+func (t *Tag) TrackNumber() (n, total int) { return textnum.Slashed(t.Get(KeyTrack)) }
+func (t *Tag) DiscNumber() (n, total int)  { return textnum.Slashed(t.Get(KeyDisc)) }

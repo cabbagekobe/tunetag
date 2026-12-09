@@ -16,11 +16,12 @@ import (
 	"github.com/cabbagekobe/tunetag/wav"
 )
 
-// Strip removes every metadata block at path, leaving the audio
-// body intact. The format is auto-detected; ID3v2 is removed by
-// rewriting the file without the leading tag, ID3v1 by truncating
-// the trailer, FLAC by replacing all metadata blocks with a single
-// empty STREAMINFO + minimal padding, and MP4 by emptying ilst.
+// Strip removes the metadata at path, leaving the audio body
+// intact. The format is auto-detected. Tag containers that the
+// format requires, or that can be emptied in place, are kept with
+// no fields: an MP3's leading ID3v2 tag keeps its header and
+// padding (any ID3v1 trailer is truncated), FLAC keeps STREAMINFO
+// plus padding, MP4 empties ilst, and Ogg keeps the vendor string.
 func Strip(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -57,20 +58,16 @@ func Strip(path string) error {
 }
 
 func stripID3v2(path string) error {
-	src, err := os.Open(path)
+	t, err := id3v2.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = src.Close() }()
-	t, err := id3v2.Read(src)
-	if err != nil {
-		return err
-	}
-	// Keep file as a tagless audio stream by writing zero frames and
-	// zero padding via WriteFile, then re-opening to truncate down.
 	t.Frames = nil
 	t.Padding = 0
-	return t.WriteFile(path)
+	if err := t.WriteFile(path); err != nil {
+		return err
+	}
+	return id3v1.StripFile(path)
 }
 
 func stripFLAC(path string) error {

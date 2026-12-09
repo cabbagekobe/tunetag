@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/cabbagekobe/tunetag/ape"
@@ -544,6 +545,39 @@ func TestOpen_Ogg_Vorbis(t *testing.T) {
 	}
 }
 
+// FLAC and Ogg both carry Vorbis Comments, so the same fields must
+// parse identically through Open.
+func TestOpen_VorbisSlashedTrackNumber(t *testing.T) {
+	comments := []string{"TRACKNUMBER=3/12", "DISCNUMBER=1/2", "DATE=2004-05-06"}
+
+	si := &flac.RawBlock{BlockType: flac.BlockStreamInfo, Body: make([]byte, 34)}
+	vc := &flac.VorbisComment{Vendor: "v", Comments: comments}
+	flacPath := writeFile(t, "x.flac", buildFLACFile(t, []flac.Block{si, vc}, []byte("AUDIO")))
+
+	cbody, _ := vc.Encode()
+	commentPkt := append(append([]byte{0x03}, "vorbis"...), cbody...)
+	commentPkt = append(commentPkt, 0x01)
+	identPkt := append(append([]byte{0x01}, "vorbis"...), make([]byte, 23)...)
+	stream := append(makeOggPage(7, 0, 0x02, identPkt), makeOggPage(7, 1, 0, commentPkt)...)
+	oggPath := writeFile(t, "x.ogg", stream)
+
+	for _, p := range []string{flacPath, oggPath} {
+		got, err := Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, total := got.TrackNumber(); n != 3 || total != 12 {
+			t.Errorf("%s: TrackNumber = (%d, %d), want (3, 12)", got.Format(), n, total)
+		}
+		if n, total := got.DiscNumber(); n != 1 || total != 2 {
+			t.Errorf("%s: DiscNumber = (%d, %d), want (1, 2)", got.Format(), n, total)
+		}
+		if y := got.Year(); y != 2004 {
+			t.Errorf("%s: Year = %d, want 2004", got.Format(), y)
+		}
+	}
+}
+
 func makeOggPage(serial, seq uint32, flags byte, packets ...[]byte) []byte {
 	var segs []byte
 	var body bytes.Buffer
@@ -913,6 +947,27 @@ func TestOpen_PreferenceID3v2OverID3v1(t *testing.T) {
 	}
 }
 
+func TestOpen_ID3v2FallsBackToID3v1PerField(t *testing.T) {
+	tag := &id3v2.Tag{Version: id3v2.V24, Padding: 0}
+	tag.SetTitle("V2 title")
+	var buf bytes.Buffer
+	_ = tag.Encode(&buf)
+	buf.Write(make([]byte, 50))
+	_ = (&id3v1.Tag{Title: "V1 title", Artist: "V1 artist", Genre: id3v1.GenreNone}).Encode(&buf)
+	p := writeFile(t, "x.mp3", buf.Bytes())
+
+	got, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title() != "V2 title" {
+		t.Errorf("Title = %q, want V2 title", got.Title())
+	}
+	if got.Artist() != "V1 artist" {
+		t.Errorf("Artist = %q, want V1 artist (ID3v1 fallback)", got.Artist())
+	}
+}
+
 func TestOpen_NonexistentPath(t *testing.T) {
 	if _, err := Open("/nonexistent/tunetag/edge.mp3"); err == nil {
 		t.Fatal("expected error opening missing file")
@@ -1040,6 +1095,81 @@ func TestStrip_ID3v2(t *testing.T) {
 	}
 }
 
+func TestStrip_ID3v2_AlsoRemovesID3v1(t *testing.T) {
+	tag := &id3v2.Tag{Version: id3v2.V24, Padding: 0}
+	tag.SetTitle("X")
+	var buf bytes.Buffer
+	_ = tag.Encode(&buf)
+	buf.Write([]byte("AUDIO"))
+	_ = (&id3v1.Tag{Title: "v1", Genre: id3v1.GenreNone}).Encode(&buf)
+	p := writeFile(t, "x.mp3", buf.Bytes())
+
+	if err := Strip(p); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := id3v1.Read(f); !errors.Is(err, id3v1.ErrNoTag) {
+		t.Errorf("ID3v1 after Strip: err = %v, want ErrNoTag", err)
+	}
+	got, _ := os.ReadFile(p)
+	if !bytes.HasSuffix(got, []byte("AUDIO")) {
+		t.Errorf("audio body not preserved after Strip")
+	}
+}
+
+// A read-only MP3 must make Strip fail before anything changes, not
+// halfway between emptying ID3v2 and truncating ID3v1.
+func TestStrip_ReadOnlyMP3LeftUntouched(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions enforced for a non-root user")
+	}
+	tag := &id3v2.Tag{Version: id3v2.V24, Padding: 0}
+	tag.SetTitle("X")
+	var buf bytes.Buffer
+	_ = tag.Encode(&buf)
+	buf.Write([]byte("AUDIO"))
+	_ = (&id3v1.Tag{Title: "v1", Genre: id3v1.GenreNone}).Encode(&buf)
+	p := writeFile(t, "x.mp3", buf.Bytes())
+	if err := os.Chmod(p, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Strip(p); err == nil {
+		t.Fatal("Strip on a read-only file succeeded, want an error")
+	}
+	got, _ := os.ReadFile(p)
+	if !bytes.Equal(got, buf.Bytes()) {
+		t.Errorf("read-only file was modified by a failed Strip")
+	}
+}
+
+func TestStrip_PreservesFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not meaningful on Windows")
+	}
+	var pay bytes.Buffer
+	putWAVChunk(&pay, "fmt ", bytes.Repeat([]byte{0}, 16))
+	putWAVChunk(&pay, "data", []byte("audio"))
+	p := writeFile(t, "x.wav", buildWAVFile(pay.Bytes()))
+	if err := os.Chmod(p, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := Strip(p); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != 0o640 {
+		t.Errorf("mode after Strip = %o, want 640", got)
+	}
+}
+
 func TestStrip_FLAC(t *testing.T) {
 	si := &flac.RawBlock{BlockType: flac.BlockStreamInfo, Body: make([]byte, 34)}
 	vc := &flac.VorbisComment{Vendor: "v", Comments: []string{"TITLE=title-to-remove"}}
@@ -1152,4 +1282,26 @@ func TestPicturesAreSafelyDecoupledFromV2Tag(t *testing.T) {
 	}
 	// Mutating the returned slice must not panic.
 	pics[0].Data[0] = 0x00
+}
+
+// failNearEnd is a ReadSeeker whose reads fail within the last 128
+// bytes, standing in for an I/O error while probing for an ID3v1
+// trailer.
+type failNearEnd struct{ *bytes.Reader }
+
+var errProbe = errors.New("probe read failed")
+
+func (f failNearEnd) Read(p []byte) (int, error) {
+	pos, _ := f.Seek(0, io.SeekCurrent)
+	if pos >= f.Size()-id3v1.TagSize {
+		return 0, errProbe
+	}
+	return f.Reader.Read(p)
+}
+
+func TestDetect_ReportsID3v1ProbeError(t *testing.T) {
+	rs := failNearEnd{bytes.NewReader(make([]byte, 512))}
+	if _, err := Detect(rs); !errors.Is(err, errProbe) {
+		t.Errorf("err = %v, want %v", err, errProbe)
+	}
 }
