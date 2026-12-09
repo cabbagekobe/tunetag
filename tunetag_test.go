@@ -1283,3 +1283,25 @@ func TestPicturesAreSafelyDecoupledFromV2Tag(t *testing.T) {
 	// Mutating the returned slice must not panic.
 	pics[0].Data[0] = 0x00
 }
+
+// failNearEnd is a ReadSeeker whose reads fail within the last 128
+// bytes, standing in for an I/O error while probing for an ID3v1
+// trailer.
+type failNearEnd struct{ *bytes.Reader }
+
+var errProbe = errors.New("probe read failed")
+
+func (f failNearEnd) Read(p []byte) (int, error) {
+	pos, _ := f.Seek(0, io.SeekCurrent)
+	if pos >= f.Size()-id3v1.TagSize {
+		return 0, errProbe
+	}
+	return f.Reader.Read(p)
+}
+
+func TestDetect_ReportsID3v1ProbeError(t *testing.T) {
+	rs := failNearEnd{bytes.NewReader(make([]byte, 512))}
+	if _, err := Detect(rs); !errors.Is(err, errProbe) {
+		t.Errorf("err = %v, want %v", err, errProbe)
+	}
+}

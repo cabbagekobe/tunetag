@@ -13,16 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only the leading ID3v2 tag and leave the trailer in place.
 - **Writes keep the file's permission bits.** Every writer that rewrites
   through a temporary file replaced the original with a 0600 file. The
-  original mode, including setuid / setgid / sticky, is now carried over
-  (new files get 0644).
+  original permission bits are now carried over (new files get 0644).
+  Setuid, setgid and sticky are dropped, since the rewritten file
+  belongs to the writing user.
 - **Writes through a symlink update the link's target.** The rewrite
   used to replace the link itself with a regular file, leaving the
   target untouched. Hard links are still split and the owner still
   becomes the writing user, since the file is replaced by a rename.
 - **Audio that happens to contain `TAG` 128 bytes before the end is no
   longer taken for an ID3v1 trailer.** `Strip` could cut those 128
-  bytes off and an ID3v1 write could overwrite them. The trailer's year
-  slot must now hold printable ASCII or NULs as well.
+  bytes off and an ID3v1 write could overwrite them; an APE tag
+  containing `TAG` at that spot made the APE writer copy the old tag as
+  audio and append junk. The trailer's year slot must now hold printable
+  ASCII or NULs as well, and every ID3v1 check (ID3v1, APE, `Detect`)
+  uses that one rule. `Detect` now reports an I/O error hit while
+  probing for the trailer instead of `ErrUnknownFormat`.
 - **ogg: `TRACKNUMBER=3/12` now reads as (3, 12).** It returned n=0.
 - **FLAC via `Open`: `TRACKNUMBER=3/12` now reports total 12,** matching
   Ogg.

@@ -27,6 +27,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cabbagekobe/tunetag/id3v1"
 	"github.com/cabbagekobe/tunetag/internal/atomicfile"
 	"github.com/cabbagekobe/tunetag/internal/textnum"
 )
@@ -202,16 +203,14 @@ func locateFooter(rs io.ReadSeeker, end int64) (int64, error) {
 	}
 	// Case 2: footer before a 128-byte ID3v1 trailer.
 	if end >= 128+32 {
-		if _, err := rs.Seek(end-128, io.SeekStart); err != nil {
-			return 0, err
-		}
-		var tag3 [3]byte
-		if _, err := io.ReadFull(rs, tag3[:]); err == nil && string(tag3[:]) == "TAG" {
+		if _, err := id3v1.Read(rs); err == nil {
 			if ok, err := tryAt(end - 128 - 32); err != nil {
 				return 0, err
 			} else if ok {
 				return end - 128 - 32, nil
 			}
+		} else if !errors.Is(err, id3v1.ErrNoTag) {
+			return 0, err
 		}
 	}
 	return 0, ErrNoTag
@@ -393,7 +392,7 @@ func (t *Tag) WriteFile(path string) error {
 		return err
 	}
 	// Discover existing layout: where does the audio body end?
-	audioEnd, id3v1, err := scanTrailers(src, end)
+	audioEnd, v1, err := scanTrailers(src, end)
 	if err != nil {
 		return err
 	}
@@ -411,7 +410,7 @@ func (t *Tag) WriteFile(path string) error {
 		if _, err := w.Write(tagBytes); err != nil {
 			return err
 		}
-		if _, err := w.Write(id3v1); err != nil {
+		if _, err := w.Write(v1); err != nil {
 			return err
 		}
 		return src.Close()
@@ -421,25 +420,21 @@ func (t *Tag) WriteFile(path string) error {
 // scanTrailers returns the offset at which the original audio body
 // ends and a copy of any ID3v1 trailer found. Any existing APEv2
 // tag is treated as not part of the audio body.
-func scanTrailers(rs io.ReadSeeker, end int64) (audioEnd int64, id3v1 []byte, err error) {
+func scanTrailers(rs io.ReadSeeker, end int64) (audioEnd int64, v1 []byte, err error) {
 	audioEnd = end
-	if end >= 128 {
-		if _, err := rs.Seek(end-128, io.SeekStart); err != nil {
+	if end >= id3v1.TagSize {
+		if _, err := rs.Seek(end-id3v1.TagSize, io.SeekStart); err != nil {
 			return 0, nil, err
 		}
-		var tag3 [3]byte
-		if _, err := io.ReadFull(rs, tag3[:]); err != nil {
+		buf := make([]byte, id3v1.TagSize)
+		if _, err := io.ReadFull(rs, buf); err != nil {
 			return 0, nil, err
 		}
-		if string(tag3[:]) == "TAG" {
-			if _, err := rs.Seek(end-128, io.SeekStart); err != nil {
-				return 0, nil, err
-			}
-			id3v1 = make([]byte, 128)
-			if _, err := io.ReadFull(rs, id3v1); err != nil {
-				return 0, nil, err
-			}
-			audioEnd = end - 128
+		// A footer at EOF means the tag itself ends the file, so text
+		// inside it that reads like an ID3v1 trailer is not one.
+		if id3v1.IsTrailer(buf) && !bytes.Equal(buf[id3v1.TagSize-32:][:8], Preamble[:]) {
+			v1 = buf
+			audioEnd = end - id3v1.TagSize
 		}
 	}
 	// Look for APE footer at audioEnd-32.
@@ -461,7 +456,7 @@ func scanTrailers(rs io.ReadSeeker, end int64) (audioEnd int64, id3v1 []byte, er
 			audioEnd -= total
 		}
 	}
-	return audioEnd, id3v1, nil
+	return audioEnd, v1, nil
 }
 
 // --- convenience accessors -------------------------------------

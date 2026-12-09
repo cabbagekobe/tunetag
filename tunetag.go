@@ -97,6 +97,8 @@ func Detect(rs io.ReadSeeker) (Format, error) {
 	// Fall back to ID3v1 trailer detection.
 	if _, err := id3v1.Read(rs); err == nil {
 		return FormatID3v1, nil
+	} else if !errors.Is(err, id3v1.ErrNoTag) {
+		return FormatUnknown, err
 	}
 	// Nothing matched. 12 bytes is the smallest non-ASF format
 	// header we recognise (RIFF+size+WAVE / FORM+size+AIFF /
@@ -131,13 +133,8 @@ func detectAPEFooter(rs io.ReadSeeker, end int64) (Format, bool) {
 		return FormatAPE, true
 	}
 	if end >= 128+32 {
-		if _, err := rs.Seek(end-128, io.SeekStart); err == nil {
-			var tag3 [3]byte
-			if _, err := io.ReadFull(rs, tag3[:]); err == nil && string(tag3[:]) == "TAG" {
-				if check(end - 128 - 32) {
-					return FormatAPE, true
-				}
-			}
+		if _, err := id3v1.Read(rs); err == nil && check(end-128-32) {
+			return FormatAPE, true
 		}
 	}
 	return FormatUnknown, false

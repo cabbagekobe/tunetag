@@ -255,3 +255,39 @@ func TestRemove_DeletesAllMatching(t *testing.T) {
 		t.Errorf("Items = %+v", tag.Items)
 	}
 }
+
+// An APE tag at EOF whose bytes 128 before the end happen to read
+// "TAG" must not be taken for an ID3v1 trailer, or WriteFile copies
+// the old tag as audio and leaves junk after the new one.
+func TestWriteFile_APEContainingTAGIsNotID3v1(t *testing.T) {
+	value := make([]byte, 120)
+	for i := range value {
+		value[i] = 'v'
+	}
+	// The last item's value sits just before the 32-byte footer, so
+	// value[len-96] is the byte 128 before EOF. Being text, it also
+	// passes the ID3v1 year-slot check.
+	copy(value[len(value)-96:], "TAG")
+	old := buildAPETag(t, false, [2]string{"Comment", string(value)})
+	audio := []byte("AUDIO-DATA")
+
+	p := filepath.Join(t.TempDir(), "f.ape")
+	if err := os.WriteFile(p, append(append([]byte{}, audio...), old...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tag := &Tag{}
+	if err := tag.Set(KeyTitle, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tag.WriteFile(p); err != nil {
+		t.Fatal(err)
+	}
+	want, err := tag.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(p)
+	if !bytes.Equal(got, append(append([]byte{}, audio...), want...)) {
+		t.Errorf("file = %d bytes, want audio + new tag = %d bytes", len(got), len(audio)+len(want))
+	}
+}

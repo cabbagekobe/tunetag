@@ -106,7 +106,7 @@ func TestWrite_ThroughSymlinkUpdatesTarget(t *testing.T) {
 	}
 }
 
-func TestWrite_KeepsSetgid(t *testing.T) {
+func TestWrite_DropsSetgid(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no setgid on Windows")
 	}
@@ -123,8 +123,30 @@ func TestWrite_KeepsSetgid(t *testing.T) {
 	if err := Write(p, writeString("new")); err != nil {
 		t.Fatal(err)
 	}
+	// The rewritten file belongs to the writer, so carrying setgid
+	// (or setuid) over would grant the writer's group (or user).
 	st, _ := os.Stat(p)
-	if st.Mode()&fs.ModeSetgid == 0 || st.Mode().Perm() != 0o750 {
-		t.Errorf("mode = %v, want setgid with 750", st.Mode())
+	if st.Mode()&fs.ModeSetgid != 0 || st.Mode().Perm() != 0o750 {
+		t.Errorf("mode = %v, want 750 without setgid", st.Mode())
+	}
+}
+
+func TestWrite_SymlinkLoopFailsAndKeepsLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if err := os.Symlink(b, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(a, writeString("new")); err == nil {
+		t.Error("Write through a symlink loop succeeded, want error")
+	}
+	if st, _ := os.Lstat(a); st.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("link replaced by a regular file (mode %v)", st.Mode())
 	}
 }

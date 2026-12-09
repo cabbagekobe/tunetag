@@ -12,12 +12,13 @@ import (
 
 // Write creates a temporary file next to path, lets fn fill it,
 // syncs it and renames it over path. A symlink is followed, so its
-// target is replaced and the link stays. The permission bits
-// (including setuid, setgid and sticky) of an existing path are kept;
-// a new path gets 0644. Filesystems that refuse chmod (some SMB, FUSE
-// and exFAT mounts) keep whatever mode the temporary file got. On any
-// other error the temporary file is removed and path is left
-// untouched.
+// target is replaced and the link stays. The permission bits of an
+// existing path are kept; a new path gets 0644. Setuid, setgid and
+// sticky are dropped: the new file belongs to the caller, so keeping
+// them would grant the caller's identity. Filesystems that refuse
+// chmod (some SMB, FUSE and exFAT mounts) keep whatever mode the
+// temporary file got. On any other error the temporary file is
+// removed and path is left untouched.
 //
 // Because the file is replaced rather than rewritten, a hard link to
 // it is split off and the owner becomes the calling user.
@@ -30,7 +31,7 @@ func Write(path string, fn func(w io.Writer) error) (err error) {
 	}
 	mode := fs.FileMode(0o644)
 	if st, statErr := os.Stat(path); statErr == nil {
-		mode = st.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+		mode = st.Mode().Perm()
 	} else if !errors.Is(statErr, fs.ErrNotExist) {
 		return statErr
 	}
